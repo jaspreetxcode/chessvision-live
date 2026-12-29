@@ -1,0 +1,297 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ChessVision Live — Physical Board AI Coach</title>
+  <link rel="stylesheet" href="/static/styles.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="brand-logo">♞</span>
+      <div>
+        <h1>ChessVision Live</h1>
+        <p class="subtitle">Physical Board Stream • Auto Move Log • AI Coach</p>
+      </div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="live">Live Stream</button>
+      <button class="tab" data-tab="review">Match Review</button>
+      <button class="tab" data-tab="puzzles">Stats &amp; Puzzles</button>
+    </nav>
+
+    <div class="topbar-actions">
+      <span id="engine-badge" class="pill pill-muted">Engine: ...</span>
+      <button id="btn-new-match" class="btn btn-primary">+ New Match</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: LIVE STREAM -->
+    <section id="tab-live" class="tab-panel active">
+      <div class="live-grid">
+        <!-- Left: Physical Camera Feed & Calibration -->
+        <div class="card camera-card">
+          <div class="card-header">
+            <h2>1. Physical Board Camera</h2>
+            <span id="vision-status-pill" class="pill pill-idle">Waiting to start</span>
+          </div>
+
+          <div class="camera-stage" id="camera-stage">
+            <video id="camera-video" autoplay playsinline muted></video>
+            <img id="sim-camera-img" alt="Simulated camera feed" class="hidden" />
+            <canvas id="calibration-overlay"></canvas>
+            <div id="camera-placeholder" class="camera-placeholder">
+              <p>Point your phone or webcam at your physical chessboard, or try the <strong>Demo CV Simulator</strong> below.</p>
+            </div>
+          </div>
+
+          <div id="camera-insecure-warning" class="notice hidden">
+            <span id="camera-insecure-text">Browser camera requires <code>localhost</code> or HTTPS.</span>
+            <a id="btn-open-localhost" class="btn btn-xs btn-primary hidden" href="#">Open localhost</a>
+          </div>
+
+          <div class="btn-row">
+            <button id="btn-start-cam" class="btn btn-primary">Start Live Camera</button>
+            <button id="btn-stop-cam" class="btn btn-secondary hidden">Stop Camera</button>
+            <button id="btn-switch-cam" class="btn btn-secondary">Flip Cam (Front/Back)</button>
+            <button id="btn-calibrate" class="btn btn-secondary">Calibrate 4 Corners</button>
+            <button id="btn-rotate-grid" class="btn btn-secondary">Rotate Grid 90°</button>
+            <button id="btn-reset-ref" class="btn btn-secondary">Re-Lock Baseline</button>
+          </div>
+
+          <div class="sim-bar">
+            <span class="sim-label">Camera Device / Fallback:</span>
+            <select id="camera-select" class="select hidden"></select>
+            <input id="local-cam-source" class="mini-input" type="text" value="0" placeholder="0, 1, or IP stream URL" title="OpenCV camera index (0, 1) or http/rtsp URL" />
+            <button id="btn-start-local-cam" class="btn btn-xs btn-secondary">Use Mac/USB/IP Cam</button>
+            <button id="btn-stop-local-cam" class="btn btn-xs btn-danger hidden">Stop Local Cam</button>
+          </div>
+
+          <div id="calibration-help" class="notice hidden">
+            Click the 4 outer corners of the chessboard on the video in order:
+            <strong>Top-Left → Top-Right → Bottom-Right → Bottom-Left</strong>.
+            <button id="btn-cancel-cal" class="btn btn-xs btn-secondary">Cancel</button>
+          </div>
+
+          <div class="sim-bar">
+            <span class="sim-label">Detection Sensitivity:</span>
+            <input id="vision-sensitivity" type="range" min="0.6" max="2.0" step="0.1" value="1.1" />
+            <span id="vision-sensitivity-val" class="muted-small">1.1x</span>
+            <span class="muted-small">• Drag corners 1–4 on video to align 8×8 grid</span>
+          </div>
+
+          <div class="sim-bar">
+            <span class="sim-label">Demo CV Simulator:</span>
+            <button id="btn-demo-step" class="btn btn-xs btn-accent">Simulate Next Move</button>
+            <button id="btn-demo-auto" class="btn btn-xs btn-secondary">Auto-Play Demo</button>
+            <button id="btn-demo-hand" class="btn btn-xs btn-secondary">Test Hand Occlusion</button>
+          </div>
+
+          <div class="warped-row">
+            <div>
+              <div class="mini-label">AI Rectified 8×8 Vision Grid</div>
+              <p id="vision-message" class="muted-small">Start camera or simulate a move to verify board alignment.</p>
+            </div>
+            <img id="warped-preview" class="warped-preview hidden" alt="Rectified 8x8 board" />
+          </div>
+        </div>
+
+        <!-- Center: Digital Board & Eval Bar -->
+        <div class="card board-card">
+          <div class="card-header">
+            <div>
+              <h2 id="live-match-title">Home Board Match</h2>
+              <span id="live-opening-badge" class="opening-badge">Starting Position</span>
+            </div>
+            <div class="btn-row compact">
+              <button id="btn-flip-board" class="btn btn-xs btn-secondary">Flip Orientation</button>
+              <button id="btn-undo-move" class="btn btn-xs btn-secondary">Undo</button>
+              <button id="btn-finish-match" class="btn btn-xs btn-danger">End Match</button>
+            </div>
+          </div>
+
+          <div class="board-with-eval">
+            <div class="eval-bar" title="Engine Evaluation">
+              <div id="eval-fill" class="eval-fill" style="height: 50%"></div>
+              <span id="eval-label" class="eval-label">0.0</span>
+            </div>
+            <div id="live-board" class="chessboard"></div>
+          </div>
+
+          <div class="player-strip">
+            <span>White: <strong id="live-white-acc">100.0%</strong> acc</span>
+            <span id="live-turn-indicator" class="pill pill-muted">White to move</span>
+            <span>Black: <strong id="live-black-acc">100.0%</strong> acc</span>
+          </div>
+
+          <form id="manual-move-form" class="manual-move-form">
+            <input id="manual-move-input" type="text" placeholder="Manual override (e.g. Nf3, O-O, e2e4) or click squares above" />
+            <button type="submit" class="btn btn-secondary">Play Move</button>
+          </form>
+        </div>
+
+        <!-- Right: Move Log & Instant Insights -->
+        <div class="card log-card">
+          <div class="card-header">
+            <h2>3. Live Match Log &amp; AI Coach</h2>
+            <button id="btn-copy-pgn" class="btn btn-xs btn-secondary">Copy PGN</button>
+          </div>
+
+          <div id="live-insight-box" class="insight-box">
+            <div class="insight-header">
+              <span class="insight-tag">Ready</span>
+              <span class="muted-small">Play or stream moves to get real-time analysis</span>
+            </div>
+            <p class="insight-text">Every detected move is checked for centipawn accuracy, best-move alternatives, and named tactical/strategic motifs.</p>
+          </div>
+
+          <div id="live-move-list" class="move-list"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 2: MATCH REVIEW -->
+    <section id="tab-review" class="tab-panel">
+      <div class="review-layout">
+        <aside class="card history-card">
+          <div class="card-header">
+            <h2>Recorded Matches</h2>
+            <button id="btn-refresh-matches" class="btn btn-xs btn-secondary">Refresh</button>
+          </div>
+          <div id="match-history-list" class="match-history-list"></div>
+        </aside>
+
+        <div class="card review-main-card">
+          <div class="card-header">
+            <div>
+              <h2 id="review-title">Select a Match</h2>
+              <span id="review-opening" class="opening-badge">—</span>
+            </div>
+            <div class="btn-row compact">
+              <button id="btn-review-pgn" class="btn btn-xs btn-secondary">Download PGN</button>
+            </div>
+          </div>
+
+          <div class="review-top-grid">
+            <div class="review-board-col">
+              <div id="review-board" class="chessboard small"></div>
+              <div class="scrubber">
+                <button id="rev-first" class="btn btn-xs btn-secondary">|&lt;</button>
+                <button id="rev-prev" class="btn btn-xs btn-secondary">&lt;</button>
+                <span id="rev-ply-label" class="muted-small">Move 0 / 0</span>
+                <button id="rev-next" class="btn btn-xs btn-secondary">&gt;</button>
+                <button id="rev-last" class="btn btn-xs btn-secondary">&gt;|</button>
+              </div>
+            </div>
+
+            <div class="review-stats-col">
+              <div class="acc-cards">
+                <div class="acc-card">
+                  <span class="muted-small">White Accuracy</span>
+                  <strong id="rev-white-acc">—</strong>
+                </div>
+                <div class="acc-card">
+                  <span class="muted-small">Black Accuracy</span>
+                  <strong id="rev-black-acc">—</strong>
+                </div>
+              </div>
+
+              <div class="chart-wrap">
+                <div class="mini-label">Advantage Graph (click any move)</div>
+                <svg id="eval-chart" viewBox="0 0 400 110" preserveAspectRatio="none"></svg>
+              </div>
+
+              <div id="review-insight-box" class="insight-box">
+                <p class="insight-text">Select a move to view the engine's best alternative, strategy tag, and coaching feedback.</p>
+              </div>
+            </div>
+          </div>
+
+          <div id="review-move-list" class="move-list horizontal-wrap"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- TAB 3: STATS & TARGETED PUZZLES -->
+    <section id="tab-puzzles" class="tab-panel">
+      <div class="stats-kpis" id="stats-kpis"></div>
+
+      <div class="puzzles-layout">
+        <div class="card weakness-card">
+          <div class="card-header">
+            <h2>Weakness Radar &amp; Phase Accuracy</h2>
+          </div>
+          <div id="phase-bars" class="phase-bars"></div>
+          <h3 class="section-sub">Where You Lose the Most Points</h3>
+          <div id="weakness-list" class="weakness-list"></div>
+          <h3 class="section-sub">Move Quality Breakdown</h3>
+          <div id="class-breakdown" class="class-breakdown"></div>
+        </div>
+
+        <div class="card puzzle-trainer-card">
+          <div class="card-header">
+            <div>
+              <h2>Personalized Puzzle Trainer</h2>
+              <p class="muted-small" id="puzzle-focus-note">Prioritized from your match mistakes</p>
+            </div>
+            <select id="puzzle-theme-filter" class="select"></select>
+          </div>
+
+          <div class="puzzle-body">
+            <div>
+              <div id="puzzle-board" class="chessboard"></div>
+            </div>
+            <div class="puzzle-info">
+              <div class="puzzle-meta">
+                <span id="puzzle-theme-badge" class="pill pill-accent">Theme</span>
+                <span id="puzzle-diff-badge" class="pill pill-muted">Beginner</span>
+              </div>
+              <h3 id="puzzle-title">Loading puzzle...</h3>
+              <p id="puzzle-desc" class="muted-small"></p>
+              <div id="puzzle-feedback" class="insight-box hidden"></div>
+              <div class="btn-row">
+                <button id="btn-puzzle-hint" class="btn btn-secondary">Show Hint</button>
+                <button id="btn-puzzle-solution" class="btn btn-secondary">Reveal Answer</button>
+                <button id="btn-puzzle-next" class="btn btn-primary">Next Puzzle</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <!-- New Match Modal -->
+  <div id="new-match-modal" class="modal hidden">
+    <div class="modal-content card">
+      <h2>Start New Physical Board Match</h2>
+      <form id="new-match-form">
+        <label>Match Title
+          <input name="title" type="text" value="Evening Home Match" required />
+        </label>
+        <label>White Player
+          <input name="white_player" type="text" value="You (White)" required />
+        </label>
+        <label>Black Player
+          <input name="black_player" type="text" value="Opponent (Black)" required />
+        </label>
+        <label>Camera Orientation (Bottom of Board)
+          <select name="orientation" class="select">
+            <option value="white">White pieces at bottom</option>
+            <option value="black">Black pieces at bottom</option>
+          </select>
+        </label>
+        <div class="btn-row">
+          <button type="button" id="btn-close-modal" class="btn btn-secondary">Cancel</button>
+          <button type="submit" class="btn btn-primary">Create &amp; Stream</button>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
